@@ -1,10 +1,12 @@
-name: Build Android debug APK
+name: Build Android Debug APK
 
 on:
 push:
-branches: [EKA_HARDI]
+branches:
+- EKA_HARDI
 pull_request:
-branches: [EKA_HARDI]
+branches:
+- EKA_HARDI
 workflow_dispatch:
 
 permissions:
@@ -12,57 +14,89 @@ contents: read
 
 jobs:
 android-debug:
+name: Build Android Debug
 runs-on: ubuntu-latest
-steps:
-- uses: actions/checkout@v4
 
-  - name: Prepare Android build sources
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v4
+
+  - name: Check source files
+    shell: bash
     run: |
+      set -e
       test -s package.json
       test -s package-lock.json
+      test -s SourceCode.zip
+      test -s source-baru.html
+
+  - name: Extract build sources
+    shell: bash
+    run: |
+      set -e
       unzip -n SourceCode.zip 'scripts/*' 'test/*' 'android/*' 'icons/*'
+
+      test -s scripts/build.mjs
+      test -s scripts/build-android.mjs
+      test -s test/project.test.mjs
+
       if [ ! -e index.html ]; then
         cp source-baru.html index.html
       fi
 
-  - uses: actions/setup-node@v4
+      test -s index.html
+
+  - name: Setup Node.js
+    uses: actions/setup-node@v4
     with:
       node-version: 22
       cache: npm
 
-  - uses: actions/setup-java@v4
+  - name: Setup Java
+    uses: actions/setup-java@v4
     with:
       distribution: temurin
       java-version: 21
 
-  - uses: android-actions/setup-android@v3
-    with:
-      packages: platform-tools
+  - name: Setup Android SDK
+    uses: android-actions/setup-android@v3
 
   - name: Install Android SDK packages
-    run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+    run: |
+      sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
-  - uses: gradle/actions/setup-gradle@v4
+  - name: Setup Gradle
+    uses: gradle/actions/setup-gradle@v4
     with:
       gradle-version: 8.13
 
-  - run: npm ci
+  - name: Install dependencies
+    run: npm ci
 
-  - run: npm test
+  - name: Run tests
+    run: npm test
 
-  - run: npm audit
+  - name: Security audit
+    run: npm audit
 
-  - name: Build and validate debug APK
+  - name: Build Android APK
+    run: npm run android:build
+
+  - name: Validate APK
+    shell: bash
     run: |
-      npm run android:build
-      test -s dist/EKA_HARDI-debug.apk
-      "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose dist/EKA_HARDI-debug.apk
-      "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/EKA_HARDI-debug.apk \
-        | grep -q "package: name='id.go.ekahardi.surat'"
+      set -e
 
-  - uses: actions/upload-artifact@v4
+      test -s dist/EKA_HARDI-debug.apk
+
+      "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose dist/EKA_HARDI-debug.apk
+
+      "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/EKA_HARDI-debug.apk | grep -F "package: name='id.go.ekahardi.surat'"
+
+  - name: Upload artifacts
+    uses: actions/upload-artifact@v4
     with:
-      name: eka-hardi-android-debug-${{ github.sha }}
+      name: EKA-HARDI-Android-Debug-${{ github.sha }}
       if-no-files-found: error
       path: |
         dist/EKA_HARDI-debug.apk
