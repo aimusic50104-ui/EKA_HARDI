@@ -15,10 +15,6 @@ jobs:
     name: Build APK Android
     runs-on: ubuntu-latest
 
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -29,15 +25,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: true
+
       - name: Install Android SDK Packages
         run: |
-          echo "Checking Android SDK..."
-          which sdkmanager
-          sdkmanager --version
-          yes | sdkmanager --licenses
-          sdkmanager "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+          sdkmanager "platforms;android-35"
+          sdkmanager "build-tools;35.0.0"
+          sdkmanager --list_installed
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -51,12 +49,10 @@ jobs:
             -print -quit)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: ZIP proyek tidak ditemukan"
+            echo "ERROR: File ZIP tidak ditemukan"
             find . -maxdepth 3 -type f
             exit 1
           fi
-
-          echo "ZIP ditemukan: $ZIP_FILE"
 
           mkdir -p "$RUNNER_TEMP/android-project"
           unzip -q "$ZIP_FILE" \
@@ -68,8 +64,7 @@ jobs:
             -printf '%h\n' | head -n 1)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: File settings.gradle tidak ditemukan"
-            find "$RUNNER_TEMP/android-project" -maxdepth 4 -type f
+            echo "ERROR: Proyek Android tidak ditemukan"
             exit 1
           fi
 
