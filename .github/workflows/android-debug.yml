@@ -1,19 +1,23 @@
 
-name: Build Android APK
+name: Build Aplikasi Pembuat Surat
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - "**"
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build Aplikasi Pembuat Surat
+    name: Build APK Android
     runs-on: ubuntu-latest
+
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout Repository
@@ -25,15 +29,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK
+      - name: Install Android SDK Packages
         run: |
-          sdkmanager "platform-tools"
-          sdkmanager "platforms;android-35"
-          sdkmanager "build-tools;35.0.0"
+          echo "Checking Android SDK..."
+          which sdkmanager
+          sdkmanager --version
           yes | sdkmanager --licenses
+          sdkmanager "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -42,35 +46,46 @@ jobs:
 
       - name: Extract Android Project
         run: |
-          ZIP_FILE=$(find . -maxdepth 1 -type f \
+          ZIP_FILE=$(find . -maxdepth 3 -type f \
             -iname 'AplikasiPembuatSurat_GitHub_Ready*.zip' \
             -print -quit)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "File ZIP proyek tidak ditemukan!"
+            echo "ERROR: ZIP proyek tidak ditemukan"
+            find . -maxdepth 3 -type f
             exit 1
           fi
 
+          echo "ZIP ditemukan: $ZIP_FILE"
+
           mkdir -p "$RUNNER_TEMP/android-project"
-          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/android-project"
+          unzip -q "$ZIP_FILE" \
+            -d "$RUNNER_TEMP/android-project"
 
           PROJECT_DIR=$(find "$RUNNER_TEMP/android-project" \
-            -type f -name settings.gradle.kts \
+            -type f \( -name settings.gradle.kts \
+            -o -name settings.gradle \) \
             -printf '%h\n' | head -n 1)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "settings.gradle.kts tidak ditemukan!"
+            echo "ERROR: File settings.gradle tidak ditemukan"
+            find "$RUNNER_TEMP/android-project" -maxdepth 4 -type f
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Proyek ditemukan di: $PROJECT_DIR"
-          ls -la "$PROJECT_DIR"
+          echo "Proyek ditemukan: $PROJECT_DIR"
 
       - name: Build Debug APK
         run: |
-          gradle -p "$PROJECT_DIR" \
-            --no-daemon assembleDebug
+          cd "$PROJECT_DIR"
+
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew --no-daemon assembleDebug
+          else
+            gradle --no-daemon assembleDebug
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
