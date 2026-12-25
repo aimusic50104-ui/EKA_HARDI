@@ -15,7 +15,7 @@ jobs:
     name: Build APK debug v2.9.4
     runs-on: ubuntu-latest
     env:
-      SOURCE_ZIP_NAME: Surat_Desa_Manusup_Hilir_v2.9.4_Pilihan_Gaya_Surat_2_SOURCE.zip
+      SOURCE_ZIP_NAME: Surat_Desa_Manusup_Hilir_v2.9.4.1_Kotlin_Build_Fix_SOURCE.zip
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
