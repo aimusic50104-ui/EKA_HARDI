@@ -19,18 +19,36 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # Do not use android-actions/setup-android here.
+      # Its setup step requested the obsolete SDK package "tools".
       - name: Install Android SDK packages
+        shell: bash
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$SDK_ROOT" ]]; then
+            echo "::error::ANDROID_HOME/ANDROID_SDK_ROOT is not configured on the runner."
+            exit 1
+          fi
+
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          if [[ -z "$SDKMANAGER" ]]; then
+            echo "::error::sdkmanager was not found under $SDK_ROOT/cmdline-tools."
+            find "$SDK_ROOT" -maxdepth 4 -type f -name sdkmanager -print || true
+            exit 1
+          fi
+
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -42,16 +60,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           PROJECT_DIR=""
 
-          # Option A: project files are already extracted in the repository.
           if [[ -f "settings.gradle.kts" || -f "settings.gradle" ]]; then
             PROJECT_DIR="$GITHUB_WORKSPACE"
           else
-            # Option B: locate a ZIP that actually contains an Android Gradle project.
             while IFS= read -r -d '' candidate; do
-              # Ignore workflow-fix packages; they do not contain the app source.
               case "$(basename "$candidate")" in
                 Perbaikan_*|GitHub_Actions_Fix_*) continue ;;
               esac
@@ -63,14 +77,13 @@ jobs:
                 PROJECT_DIR="$(find "$RUNNER_TEMP/manusup-android-source" -type f \( -name settings.gradle.kts -o -name settings.gradle \) -printf '%h\n' | head -n 1)"
                 break
               fi
-            done < <(find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -iname '*.zip' -print0)
+            done < <(find "$GITHUB_WORKSPACE" -maxdepth 5 -type f -iname '*.zip' -print0)
           fi
 
-          if [[ -z "$PROJECT_DIR" || ! -f "$PROJECT_DIR/settings.gradle.kts" && ! -f "$PROJECT_DIR/settings.gradle" ]]; then
+          if [[ -z "$PROJECT_DIR" || ( ! -f "$PROJECT_DIR/settings.gradle.kts" && ! -f "$PROJECT_DIR/settings.gradle" ) ]]; then
             echo "::error::Source Android belum ditemukan."
-            echo "::error::Unggah source ZIP Aplikasi_Pembuat_Surat_Desa_Manusup_Hilir_v2.0_ikon_loading.zip ke root repository, atau unggah isi folder proyek (settings.gradle.kts, build.gradle.kts, app/)."
-            echo "Daftar berkas repository:"
-            find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -not -path '*/.git/*' -print | sort
+            echo "::error::Unggah ZIP source aplikasi Manusup Hilir v2.0 ke root repository atau unggah isi folder proyek."
+            find "$GITHUB_WORKSPACE" -maxdepth 5 -type f -not -path '*/.git/*' -print | sort
             exit 1
           fi
 
@@ -78,12 +91,14 @@ jobs:
           echo "Android project: $PROJECT_DIR"
 
       - name: Verify Android project structure
+        shell: bash
         run: |
-          test -f "${{ steps.project.outputs.project_dir }}/app/build.gradle.kts" || \
-          test -f "${{ steps.project.outputs.project_dir }}/app/build.gradle"
+          PROJECT_DIR="${{ steps.project.outputs.project_dir }}"
+          test -f "$PROJECT_DIR/app/build.gradle.kts" || test -f "$PROJECT_DIR/app/build.gradle"
           echo "Project structure verified."
 
       - name: Build debug APK
+        shell: bash
         run: |
           gradle --no-daemon \
             -p "${{ steps.project.outputs.project_dir }}" \
