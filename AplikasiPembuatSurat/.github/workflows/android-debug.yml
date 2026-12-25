@@ -1,0 +1,81 @@
+name: Build APK Android - Manusup Hilir v2.9.7
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master, HARD]
+  pull_request:
+    branches: [main, master, HARD]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify APK v2.9.7
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_ROOT"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Validate source and run regression checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq 'versionName = "2.9.7"' app/build.gradle.kts
+          grep -Fq 'versionCode = 17' app/build.gradle.kts
+          python3 tools/check-v296-layout.py
+          python3 tools/check-v297-integrity.py
+
+      - name: Clean and assemble debug APK
+        run: gradle --no-daemon clean assembleDebug
+
+      - name: Verify APK identity and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          APK_BYTES="$(stat -c '%s' "$APK")"
+          [[ "$APK_BYTES" -ge 500000 ]]
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          AAPT="$(find "$SDK_ROOT/build-tools" -type f -name aapt 2>/dev/null | sort -V | tail -n 1)"
+          test -n "$AAPT"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          echo "$BADGING" | grep -Fq "package: name='com.aimusic.surat' versionCode='17' versionName='2.9.7'"
+          mkdir -p "$RUNNER_TEMP/manusup-v297-apk"
+          cp "$APK" "$RUNNER_TEMP/manusup-v297-apk/Surat_Desa_Manusup_Hilir_v2.9.7-debug.apk"
+          sha256sum "$RUNNER_TEMP/manusup-v297-apk/Surat_Desa_Manusup_Hilir_v2.9.7-debug.apk" > "$RUNNER_TEMP/manusup-v297-apk/SHA256SUMS.txt"
+          echo "Verified APK: com.aimusic.surat | versionName 2.9.7 | versionCode 17 | ${APK_BYTES} bytes"
+
+      - name: Upload verified APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Surat-Desa-Manusup-Hilir-v2.9.7-APK
+          path: |
+            ${{ runner.temp }}/manusup-v297-apk/Surat_Desa_Manusup_Hilir_v2.9.7-debug.apk
+            ${{ runner.temp }}/manusup-v297-apk/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
