@@ -90,7 +90,18 @@ jobs:
           test -s "$APK"
           APK_BYTES="$(stat -c '%s' "$APK")"
           [[ "$APK_BYTES" -ge 500000 ]] || { echo "::error::APK too small: $APK_BYTES bytes"; exit 1; }
-          BADGING="$(aapt dump badging "$APK")"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          AAPT="$SDK_ROOT/build-tools/35.0.0/aapt"
+          if [[ ! -x "$AAPT" ]]; then
+            AAPT="$(find "$SDK_ROOT/build-tools" -type f -name aapt -perm -u+x 2>/dev/null | sort -V | tail -n 1)"
+          fi
+          if [[ -z "$AAPT" || ! -x "$AAPT" ]]; then
+            echo "::error::aapt tidak ditemukan di Android SDK build-tools."
+            find "$SDK_ROOT/build-tools" -maxdepth 3 -type f \( -name aapt -o -name aapt2 \) -print || true
+            exit 1
+          fi
+          echo "Menggunakan AAPT: $AAPT"
+          BADGING="$("$AAPT" dump badging "$APK")"
           echo "$BADGING" | grep -Fq "package: name='com.aimusic.surat' versionCode='14' versionName='2.9.4'" || { echo "::error::APK identity mismatch"; echo "$BADGING" | head -5; exit 1; }
           mkdir -p "$RUNNER_TEMP/manusup-v294-apk"
           cp "$APK" "$RUNNER_TEMP/manusup-v294-apk/Surat_Desa_Manusup_Hilir_v2.9.4-debug.apk"
