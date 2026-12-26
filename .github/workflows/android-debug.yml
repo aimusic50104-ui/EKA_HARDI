@@ -34,16 +34,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Override setup-android's default package list. Its default includes
+      # the obsolete SDK package "tools", which makes sdkmanager exit 1.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
-        run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
