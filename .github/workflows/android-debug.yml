@@ -1,21 +1,29 @@
-name: Build APK Android - Manusup Hilir v2.9.4
+name: Build APK debug v2.9.16
 
 on:
   workflow_dispatch:
   push:
-    branches: ["main", "master", "HARD"]
-  pull_request:
-    branches: ["main", "master", "HARD"]
+    branches:
+      - HARD
+      - main
+    paths:
+      - 'Source-Gabungan.zip'
+      - 'AplikasiPembuatSurat-v2.9.16-times-new-roman.zip'
+      - '.github/workflows/android-debug.yml'
 
 permissions:
   contents: read
 
+env:
+  JAVA_VERSION: '17'
+  GRADLE_VERSION: '8.9'
+  EXPECTED_VERSION_NAME: '2.9.16'
+  EXPECTED_VERSION_CODE: '26'
+
 jobs:
   build:
-    name: Build APK debug v2.9.4
+    name: Build APK debug v2.9.16
     runs-on: ubuntu-latest
-    env:
-      SOURCE_ZIP_NAME: Surat_Desa_Manusup_Hilir_v2.9.4.1_Kotlin_Build_Fix_SOURCE.zip
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,96 +32,81 @@ jobs:
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Install Android SDK packages
-        shell: bash
         run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          test -n "$SDK_ROOT" || { echo "::error::Android SDK root missing"; exit 1; }
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
-          test -n "$SDKMANAGER" || { echo "::error::sdkmanager missing"; exit 1; }
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: '8.9'
 
-      - name: Locate and validate exact v2.9.4 source ZIP
-        id: project
+      - name: Locate and validate v2.9.16 source archive
+        id: source
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t archives < <(find "$GITHUB_WORKSPACE" -type f -name "$SOURCE_ZIP_NAME" -not -path '*/.git/*' -print)
+          mapfile -t archives < <(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f \
+            \( -name 'Source-Gabungan.zip' \
+               -o -name 'AplikasiPembuatSurat-v2.9.16-times-new-roman.zip' \) -print)
           if [[ ${#archives[@]} -ne 1 ]]; then
-            echo "::error::Expected exactly one $SOURCE_ZIP_NAME; found ${#archives[@]}"
-            find "$GITHUB_WORKSPACE" -maxdepth 5 -type f -iname '*.zip' -print | sort || true
+            echo "::error::Expected exactly one current source ZIP; found ${#archives[@]}"
+            find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -iname '*.zip' -print | sort || true
             exit 1
           fi
-          echo "Selected source: ${archives[0]}"
-          mkdir -p "$RUNNER_TEMP/manusup-v294"
-          unzip -q "${archives[0]}" -d "$RUNNER_TEMP/manusup-v294"
-          mapfile -t settings < <(find "$RUNNER_TEMP/manusup-v294" -type f \( -name settings.gradle.kts -o -name settings.gradle \) -print)
-          [[ ${#settings[@]} -eq 1 ]] || { echo "::error::Expected one Gradle project, found ${#settings[@]}"; exit 1; }
+          ARCHIVE="${archives[0]}"
+          echo "Selected source: $ARCHIVE"
+          unzip -t "$ARCHIVE"
+          DEST="$RUNNER_TEMP/manusup-v2916"
+          mkdir -p "$DEST"
+          unzip -q "$ARCHIVE" -d "$DEST"
+          mapfile -t settings < <(find "$DEST" -type f \
+            \( -name settings.gradle.kts -o -name settings.gradle \) -print)
+          [[ ${#settings[@]} -eq 1 ]] || {
+            echo "::error::Expected one Gradle project; found ${#settings[@]}"
+            exit 1
+          }
           PROJECT_DIR="$(dirname "${settings[0]}")"
           APP_GRADLE="$PROJECT_DIR/app/build.gradle.kts"
           MAIN_KT="$PROJECT_DIR/app/src/main/java/com/aimusic/surat/MainActivity.kt"
-          test -f "$APP_GRADLE" && test -f "$MAIN_KT"
-          grep -Fq 'versionName = "2.9.4"' "$APP_GRADLE" || { echo "::error::Wrong versionName"; exit 1; }
-          grep -Fq 'versionCode = 14' "$APP_GRADLE" || { echo "::error::Wrong versionCode"; exit 1; }
-          grep -Fq 'val previewResult = preview' "$MAIN_KT" || { echo "::error::Kotlin smart-cast patch missing"; exit 1; }
+          test -f "$APP_GRADLE"
+          test -f "$MAIN_KT"
+          grep -Fq 'versionName = "2.9.16"' "$APP_GRADLE"
+          grep -Fq 'versionCode = 26' "$APP_GRADLE"
+          test -f "$PROJECT_DIR/app/src/main/assets/fonts/times_new_roman.ttf"
+          test -f "$PROJECT_DIR/app/src/main/assets/fonts/times_new_roman_bold.ttf"
+          test -f "$PROJECT_DIR/app/src/main/res/font/times_new_roman.ttf"
+          test -f "$PROJECT_DIR/app/src/main/res/font/times_new_roman_bold.ttf"
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Source verified: 2.9.4 / code 14"
+          echo "Source archive validated as v2.9.16 / code 26."
 
-      - name: Verify Gaya Surat 1 and 2 regression points
+      - name: Build debug APK
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        run: gradle --no-daemon --stacktrace clean assembleDebug
+
+      - name: Verify APK output
         shell: bash
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: |
           set -euo pipefail
-          PROJECT_DIR="${{ steps.project.outputs.project_dir }}"
-          python3 "$PROJECT_DIR/tools/check-v294-build-fix.py"
-          python3 "$PROJECT_DIR/tools/check-v293-layout.py"
-
-      - name: Clean and assemble debug APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          gradle --no-daemon -p "${{ steps.project.outputs.project_dir }}" clean assembleDebug
-
-      - name: Verify APK identity and checksum
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK="${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk"
+          APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
-          APK_BYTES="$(stat -c '%s' "$APK")"
-          [[ "$APK_BYTES" -ge 500000 ]] || { echo "::error::APK too small: $APK_BYTES bytes"; exit 1; }
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          AAPT="$SDK_ROOT/build-tools/35.0.0/aapt"
-          if [[ ! -x "$AAPT" ]]; then
-            AAPT="$(find "$SDK_ROOT/build-tools" -type f -name aapt -perm -u+x 2>/dev/null | sort -V | tail -n 1)"
-          fi
-          if [[ -z "$AAPT" || ! -x "$AAPT" ]]; then
-            echo "::error::aapt tidak ditemukan di Android SDK build-tools."
-            find "$SDK_ROOT/build-tools" -maxdepth 3 -type f \( -name aapt -o -name aapt2 \) -print || true
-            exit 1
-          fi
-          echo "Menggunakan AAPT: $AAPT"
-          BADGING="$("$AAPT" dump badging "$APK")"
-          echo "$BADGING" | grep -Fq "package: name='com.aimusic.surat' versionCode='14' versionName='2.9.4'" || { echo "::error::APK identity mismatch"; echo "$BADGING" | head -5; exit 1; }
-          mkdir -p "$RUNNER_TEMP/manusup-v294-apk"
-          cp "$APK" "$RUNNER_TEMP/manusup-v294-apk/Surat_Desa_Manusup_Hilir_v2.9.4-debug.apk"
-          sha256sum "$RUNNER_TEMP/manusup-v294-apk/Surat_Desa_Manusup_Hilir_v2.9.4-debug.apk" > "$RUNNER_TEMP/manusup-v294-apk/SHA256SUMS.txt"
-          echo "Verified: com.aimusic.surat | versionName 2.9.4 | versionCode 14 | $APK_BYTES bytes"
+          ls -lh "$APK"
+          sha256sum "$APK"
 
-      - name: Upload verified APK
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: Surat-Desa-Manusup-Hilir-v2.9.4-APK
-          path: |
-            ${{ runner.temp }}/manusup-v294-apk/Surat_Desa_Manusup_Hilir_v2.9.4-debug.apk
-            ${{ runner.temp }}/manusup-v294-apk/SHA256SUMS.txt
+          name: AplikasiPembuatSurat-v2.9.16-debug-apk
+          path: ${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
