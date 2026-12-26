@@ -1,14 +1,12 @@
-name: Build APK debug v2.9.16
+name: Build APK Debug v2.9.23
 
 on:
   workflow_dispatch:
   push:
     branches:
       - HARD
-      - main
     paths:
-      - 'Source-Gabungan.zip'
-      - 'AplikasiPembuatSurat-v2.9.16-times-new-roman.zip'
+      - 'Source-Gabungan-Audit-Global-v2.9.23.zip'
       - '.github/workflows/android-debug.yml'
 
 permissions:
@@ -17,15 +15,16 @@ permissions:
 env:
   JAVA_VERSION: '17'
   GRADLE_VERSION: '8.9'
-  EXPECTED_VERSION_NAME: '2.9.16'
-  EXPECTED_VERSION_CODE: '26'
+  EXPECTED_VERSION_NAME: '2.9.23'
+  EXPECTED_VERSION_CODE: '33'
+  SOURCE_ARCHIVE: 'Source-Gabungan-Audit-Global-v2.9.23.zip'
 
 jobs:
   build:
-    name: Build APK debug v2.9.16
+    name: Build APK Debug v2.9.23
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout branch HARD
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -34,66 +33,45 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Use the Android SDK already present on the GitHub-hosted runner.
-      # Install each package as a separate quoted sdkmanager argument.
-      - name: Install Android SDK packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          if [[ ! -d "$SDK_ROOT/cmdline-tools" ]]; then
-            echo "::error::Android SDK command-line tools directory not found: $SDK_ROOT"
-            exit 1
-          fi
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
-          if [[ -z "$SDKMANAGER" ]]; then
-            echo "::error::sdkmanager executable not found under $SDK_ROOT/cmdline-tools"
-            find "$SDK_ROOT" -maxdepth 4 -type f -name sdkmanager -print || true
-            exit 1
-          fi
-          echo "Using SDK root: $SDK_ROOT"
-          echo "Using sdkmanager: $SDKMANAGER"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
-          test -d "$SDK_ROOT/platforms/android-35"
-          test -d "$SDK_ROOT/build-tools/35.0.0"
-          test -x "$SDK_ROOT/platform-tools/adb"
-          echo "Android SDK packages installed and verified."
-
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Locate and validate v2.9.16 source archive
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          test -x "$SDK_ROOT/build-tools/35.0.0/aapt"
+
+      - name: Locate and validate v2.9.23 source archive
         id: source
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t archives < <(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f \
-            \( -name 'Source-Gabungan.zip' \
-               -o -name 'AplikasiPembuatSurat-v2.9.16-times-new-roman.zip' \) -print)
-          if [[ ${#archives[@]} -ne 1 ]]; then
-            echo "::error::Expected exactly one current source ZIP; found ${#archives[@]}"
-            find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -iname '*.zip' -print | sort || true
+          ARCHIVE="$GITHUB_WORKSPACE/$SOURCE_ARCHIVE"
+          test -s "$ARCHIVE" || {
+            echo "::error::Missing $SOURCE_ARCHIVE at repository root. Commit the v2.9.23 source ZIP to branch HARD."
             exit 1
-          fi
-          ARCHIVE="${archives[0]}"
-          echo "Selected source: $ARCHIVE"
+          }
           unzip -t "$ARCHIVE"
-          DEST="$RUNNER_TEMP/manusup-v2916"
+          DEST="$RUNNER_TEMP/manusup-v2923"
           mkdir -p "$DEST"
           unzip -q "$ARCHIVE" -d "$DEST"
           mapfile -t settings < <(find "$DEST" -type f \
             \( -name settings.gradle.kts -o -name settings.gradle \) -print)
           [[ ${#settings[@]} -eq 1 ]] || {
-            echo "::error::Expected one Gradle project; found ${#settings[@]}"
+            echo "::error::Expected exactly one Gradle project; found ${#settings[@]}"
+            printf '%s\n' "${settings[@]}"
             exit 1
           }
           PROJECT_DIR="$(dirname "${settings[0]}")"
@@ -101,33 +79,39 @@ jobs:
           MAIN_KT="$PROJECT_DIR/app/src/main/java/com/aimusic/surat/MainActivity.kt"
           test -f "$APP_GRADLE"
           test -f "$MAIN_KT"
-          grep -Fq 'versionName = "2.9.16"' "$APP_GRADLE"
-          grep -Fq 'versionCode = 26' "$APP_GRADLE"
-          test -f "$PROJECT_DIR/app/src/main/assets/fonts/times_new_roman.ttf"
-          test -f "$PROJECT_DIR/app/src/main/assets/fonts/times_new_roman_bold.ttf"
-          test -f "$PROJECT_DIR/app/src/main/res/font/times_new_roman.ttf"
-          test -f "$PROJECT_DIR/app/src/main/res/font/times_new_roman_bold.ttf"
+          grep -Fq 'versionName = "2.9.23"' "$APP_GRADLE"
+          grep -Fq 'versionCode = 33' "$APP_GRADLE"
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Source archive validated as v2.9.16 / code 26."
+          echo "Validated source v2.9.23 / versionCode 33."
 
-      - name: Build debug APK
+      - name: Build and run unit tests
         working-directory: ${{ steps.source.outputs.project_dir }}
-        run: gradle --no-daemon --stacktrace clean assembleDebug
-
-      - name: Verify APK output
         shell: bash
+        run: |
+          set -o pipefail
+          chmod +x ./gradlew
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug \
+            2>&1 | tee "$GITHUB_WORKSPACE/artifacts/debug-build.log"
+
+      - name: Verify APK identity and checksum
         working-directory: ${{ steps.source.outputs.project_dir }}
+        shell: bash
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
-          ls -lh "$APK"
-          sha256sum "$APK"
+          BADGING="$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")"
+          echo "$BADGING" | grep -Fq "package: name='com.aimusic.surat' versionCode='33' versionName='2.9.23'"
+          cp "$APK" "$GITHUB_WORKSPACE/artifacts/Surat_Desa_Manusup_Hilir_v2.9.23-debug.apk"
+          sha256sum "$GITHUB_WORKSPACE/artifacts/Surat_Desa_Manusup_Hilir_v2.9.23-debug.apk" \
+            > "$GITHUB_WORKSPACE/artifacts/SHA256SUMS.txt"
 
-      - name: Upload debug APK
+      - name: Upload APK and build log
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: AplikasiPembuatSurat-v2.9.16-debug-apk
-          path: ${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+          name: Surat-Desa-Manusup-Hilir-v2.9.23-debug
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
