@@ -1,4 +1,4 @@
-name: Build APK Debug v2.9.24
+name: Build APK Debug v2.9.27
 
 on:
   workflow_dispatch:
@@ -6,22 +6,20 @@ on:
     branches:
       - HARD
     paths:
-      - 'Source-Gabungan-Audit-Crash-v2.9.24.zip'
+      - 'Source-Gabungan-Mesin-PDF-Vektor-v2.9.27.zip'
       - '.github/workflows/android-debug.yml'
 
 permissions:
   contents: read
 
 env:
-  JAVA_VERSION: '17'
-  GRADLE_VERSION: '8.9'
-  EXPECTED_VERSION_NAME: '2.9.24'
-  EXPECTED_VERSION_CODE: '34'
-  SOURCE_ARCHIVE: 'Source-Gabungan-Audit-Crash-v2.9.24.zip'
+  EXPECTED_VERSION_NAME: '2.9.27'
+  EXPECTED_VERSION_CODE: '37'
+  SOURCE_ARCHIVE: 'Source-Gabungan-Mesin-PDF-Vektor-v2.9.27.zip'
 
 jobs:
   build:
-    name: Build APK Debug v2.9.24
+    name: Build APK Debug v2.9.27
     runs-on: ubuntu-latest
 
     steps:
@@ -31,7 +29,6 @@ jobs:
           ref: HARD
 
       - name: Prepare artifact directory
-        shell: bash
         run: mkdir -p artifacts
 
       - name: Set up JDK 17
@@ -45,7 +42,7 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Install Android SDK packages
+      - name: Install Android SDK
         shell: bash
         run: |
           set -euo pipefail
@@ -56,7 +53,10 @@ jobs:
             -type f -path '*/bin/sdkmanager' \
             | sort -V | tail -n 1)"
 
-          test -n "$SDKMANAGER"
+          if [[ -z "$SDKMANAGER" ]]; then
+            echo "::error::Android SDK command-line tools tidak ditemukan."
+            exit 1
+          fi
 
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
@@ -72,7 +72,7 @@ jobs:
 
           test -x "$SDK_ROOT/build-tools/35.0.0/aapt"
 
-      - name: Locate and validate v2.9.24 source archive
+      - name: Validate source ZIP
         id: source
         shell: bash
         run: |
@@ -89,44 +89,74 @@ jobs:
           echo "Memeriksa integritas ZIP..."
           unzip -t "$ARCHIVE"
 
-          DEST="$RUNNER_TEMP/manusup-v2924"
+          DEST="$RUNNER_TEMP/manusup-v2927"
           mkdir -p "$DEST"
           unzip -q "$ARCHIVE" -d "$DEST"
 
-          mapfile -t settings < <(
+          mapfile -t SETTINGS < <(
             find "$DEST" -type f \
               \( -name settings.gradle.kts -o -name settings.gradle \) \
               -print
           )
 
-          if [[ ${#settings[@]} -ne 1 ]]; then
-            echo "::error::Ditemukan ${#settings[@]} Gradle project; seharusnya satu."
-            printf '%s\n' "${settings[@]}"
+          if [[ ${#SETTINGS[@]} -ne 1 ]]; then
+            echo "::error::Harus ditemukan tepat satu Gradle project."
+            printf '%s\n' "${SETTINGS[@]}"
             exit 1
           fi
 
-          PROJECT_DIR="$(dirname "${settings[0]}")"
+          PROJECT_DIR="$(dirname "${SETTINGS[0]}")"
           APP_GRADLE="$PROJECT_DIR/app/build.gradle.kts"
           MAIN_KT="$PROJECT_DIR/app/src/main/java/com/aimusic/surat/MainActivity.kt"
+          ENGINE_KT="$PROJECT_DIR/app/src/main/java/com/aimusic/surat/PdfTypographyEngine.kt"
 
-          test -f "$APP_GRADLE"
-          test -f "$MAIN_KT"
+          if [[ ! -f "$APP_GRADLE" ]]; then
+            echo "::error::app/build.gradle.kts tidak ditemukan."
+            exit 1
+          fi
 
-          grep -Fq 'versionName = "2.9.24"' "$APP_GRADLE"
-          grep -Fq 'versionCode = 34' "$APP_GRADLE"
+          if [[ ! -f "$MAIN_KT" ]]; then
+            echo "::error::MainActivity.kt tidak ditemukan."
+            exit 1
+          fi
+
+          if [[ ! -f "$ENGINE_KT" ]]; then
+            echo "::error::PdfTypographyEngine.kt tidak ditemukan."
+            exit 1
+          fi
+
+          echo "Memeriksa versionName..."
+          grep -Fq 'versionName = "2.9.27"' "$APP_GRADLE" || {
+            echo "::error::versionName bukan 2.9.27"
+            grep -n 'versionName\|versionCode' "$APP_GRADLE"
+            exit 1
+          }
+
+          echo "Memeriksa versionCode..."
+          grep -Fq 'versionCode = 37' "$APP_GRADLE" || {
+            echo "::error::versionCode bukan 37"
+            grep -n 'versionName\|versionCode' "$APP_GRADLE"
+            exit 1
+          }
+
+          grep -Fq 'PdfTypographyEngine.wrap(value, paint, maxWidth)' "$MAIN_KT" || {
+            echo "::error::Mesin tipografi belum terhubung ke MainActivity."
+            exit 1
+          }
 
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
-          echo "Source v2.9.24 berhasil divalidasi."
-          echo "Version code: 34"
+          echo "=================================="
+          echo "SOURCE v2.9.27 BERHASIL DIVALIDASI"
+          echo "Version Code: 37"
+          echo "Mesin PDF: PdfTypographyEngine"
+          echo "=================================="
 
-      - name: Build and run unit tests
+      - name: Build APK Debug
         working-directory: ${{ steps.source.outputs.project_dir }}
         shell: bash
         run: |
           set -o pipefail
-
-          mkdir -p "$GITHUB_WORKSPACE/artifacts"
 
           gradle --version
 
@@ -134,7 +164,7 @@ jobs:
             clean testDebugUnitTest assembleDebug \
             2>&1 | tee "$GITHUB_WORKSPACE/artifacts/debug-build.log"
 
-      - name: Verify APK identity and checksum
+      - name: Verify APK
         working-directory: ${{ steps.source.outputs.project_dir }}
         shell: bash
         run: |
@@ -142,7 +172,10 @@ jobs:
 
           APK="app/build/outputs/apk/debug/app-debug.apk"
 
-          test -s "$APK"
+          if [[ ! -s "$APK" ]]; then
+            echo "::error::APK Debug tidak ditemukan."
+            exit 1
+          fi
 
           BADGING="$(
             "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK"
@@ -151,20 +184,20 @@ jobs:
           echo "$BADGING"
 
           echo "$BADGING" | grep -Fq \
-            "package: name='com.aimusic.surat' versionCode='34' versionName='2.9.24'"
+            "package: name='com.aimusic.surat' versionCode='37' versionName='2.9.27'"
 
           cp "$APK" \
-            "$GITHUB_WORKSPACE/artifacts/Surat_Desa_Manusup_Hilir_v2.9.24-debug.apk"
+            "$GITHUB_WORKSPACE/artifacts/Surat_Desa_Manusup_Hilir_v2.9.27-debug.apk"
 
           sha256sum \
-            "$GITHUB_WORKSPACE/artifacts/Surat_Desa_Manusup_Hilir_v2.9.24-debug.apk" \
+            "$GITHUB_WORKSPACE/artifacts/Surat_Desa_Manusup_Hilir_v2.9.27-debug.apk" \
             > "$GITHUB_WORKSPACE/artifacts/SHA256SUMS.txt"
 
       - name: Upload APK and build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Surat-Desa-Manusup-Hilir-v2.9.24-debug
+          name: Surat-Desa-Manusup-Hilir-v2.9.27-debug
           path: artifacts/
           if-no-files-found: warn
           retention-days: 30
